@@ -11,8 +11,8 @@ android {
     applicationId = "dz.swipizy.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.1.0"
+    versionCode = 2
+    versionName = "0.2.0"
   }
 
   signingConfigs {
@@ -70,6 +70,8 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.okhttp)
   implementation(libs.kotlinx.coroutines.android)
+  // Alertes (commande qui avance, favori moins cher) : le téléphone interroge le serveur SWIPIZY, sans Firebase.
+  implementation(libs.androidx.work.runtime.ktx)
   testImplementation(libs.junit)
   testImplementation(libs.org.json)
   testImplementation(libs.okhttp.mockwebserver)

@@ -117,3 +117,22 @@ class WilayasTest {
         assertNull(Wilayas.parCode(0))
     }
 }
+
+class PremiumTest {
+    @Test fun notesEnTexte() {
+        assertEquals("4,6", Notes.texte(46))
+        assertEquals("5,0", Notes.texte(50))
+        assertEquals("0,0", Notes.texte(-3))
+    }
+
+    @Test fun lienWhatsAppVersUnMobileAlgerien() {
+        assertEquals("https://wa.me/213555123456?text=Bonjour%20SWIPIZY", Notes.lienWhatsApp("0555 12 34 56", "Bonjour SWIPIZY"))
+        assertNull(Notes.lienWhatsApp("021123456", "x"))
+    }
+
+    @Test fun chaqueStatutEtCategorieAUnTexteArabe() {
+        StatutCommande.entries.forEach { assertTrue(it.libelleAr.isNotBlank() && it.explicationAr.isNotBlank()) }
+        Categorie.entries.forEach { assertTrue(it.libelleAr.isNotBlank()) }
+        MotifReclamation.entries.forEach { assertTrue(it.libelleAr.isNotBlank()) }
+    }
+}

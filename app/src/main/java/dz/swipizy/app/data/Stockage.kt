@@ -42,6 +42,46 @@ class Stockage(context: Context) {
         }
         set(v) = prefs.edit().putString("contact", JSONObject(v).toString()).apply()
 
+    /** "fr" ou "ar" ; vide tant que la cliente n'a pas choisi. */
+    var langue: String
+        get() = prefs.getString("langue", "") ?: ""
+        set(v) = prefs.edit().putString("langue", v).apply()
+
+    /** Économie de données : "AUTO" (sur les données mobiles), "OUI" ou "NON". */
+    var economieDonnees: String
+        get() = prefs.getString("economie", "AUTO") ?: "AUTO"
+        set(v) = prefs.edit().putString("economie", v).apply()
+
+    /** Produits mis en favori, gardés sur le téléphone (sans compte), le plus récent d'abord. */
+    var favoris: List<ProduitPublic>
+        get() {
+            val a = prefs.getString("favoris", null)?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return emptyList()
+            return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Json.produitPublic(it) }
+        }
+        set(v) {
+            val a = JSONArray()
+            v.take(200).forEach { a.put(Json.versJson(it)) }
+            prefs.edit().putString("favoris", a.toString()).apply()
+        }
+
+    /** Grossistes suivis : leurs nouveautés passent en tête de « Pour toi ». */
+    var suivis: Set<String>
+        get() = prefs.getStringSet("suivis", emptySet())?.toSet() ?: emptySet()
+        set(v) = prefs.edit().putStringSet("suivis", v).apply()
+
+    /** Dernier statut vu par commande, pour prévenir la cliente quand il change. */
+    var derniersStatuts: Map<String, String>
+        get() {
+            val o = prefs.getString("statuts", null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return emptyMap()
+            return o.keys().asSequence().associateWith { o.optString(it, "") }
+        }
+        set(v) = prefs.edit().putString("statuts", JSONObject(v).toString()).apply()
+
+    /** Demande d'autorisation des notifications déjà faite (on ne la répète pas). */
+    var alertesDemandees: Boolean
+        get() = prefs.getBoolean("alertes", false)
+        set(v) = prefs.edit().putBoolean("alertes", v).apply()
+
     fun deconnecter() {
         prefs.edit().remove("jeton").remove("utilisateur").apply()
     }

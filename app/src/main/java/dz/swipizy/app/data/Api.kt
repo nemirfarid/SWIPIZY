@@ -59,6 +59,8 @@ class SwipizyApi(
     companion object {
         private val JSON_TYPE: MediaType = "application/json; charset=utf-8".toMediaType()
         const val FILTRE_FIL = "statut = 'PUBLIE' && stock > 0"
+        const val CHAMPS_FIL = "id,titre,description,titreAr,descriptionAr,categorie,video,affiche,stock,prixDetailDzd," +
+            "grossiste,vendeurNom,vendeurVerifie,noteX10,nbAvis"
 
         fun clientParDefaut(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
@@ -124,13 +126,60 @@ class SwipizyApi(
                 "perPage" to "40",
                 "page" to page.toString(),
                 "skipTotal" to "1",
-                "fields" to "id,titre,description,categorie,video,affiche,stock,prixDetailDzd",
+                "fields" to CHAMPS_FIL,
             ),
         )
         return Json.produitsPublics(o)
     }
 
     suspend fun livraison(): Livraison = Json.livraison(get("api/swipizy/livraison"))
+
+    /** Un produit publié (lien partagé, favori à rafraîchir). */
+    suspend fun produit(id: String): ProduitPublic = Json.produitPublic(get("api/swipizy/produit", mapOf("id" to id)))
+
+    suspend fun recherche(q: String, categorie: String?, prixMax: Int?, tri: String? = null): List<ProduitPublic> {
+        val p = mutableMapOf("q" to q.trim())
+        categorie?.let { p["categorie"] = it }
+        prixMax?.let { p["prixMax"] = it.toString() }
+        tri?.let { p["tri"] = it }
+        return Json.produitsPublics(get("api/swipizy/recherche", p))
+    }
+
+    suspend fun vitrine(grossisteId: String): Vitrine = Json.vitrine(get("api/swipizy/vitrine", mapOf("id" to grossisteId)))
+
+    suspend fun avis(produitId: String): AvisProduit = Json.avisProduit(get("api/swipizy/avis", mapOf("produit" to produitId)))
+
+    /** Photo d'un avis publié. */
+    fun photoAvis(avisId: String, nom: String): String {
+        if (nom.isBlank() || adresse().isBlank()) return ""
+        return url("api/files/avis/$avisId/$nom", mapOf("thumb" to "400x0")).toString()
+    }
+
+    /** Adresse de la page web d'un produit, pour le partager (WhatsApp, Facebook…). */
+    fun lienPartage(produitId: String): String = if (adresse().isBlank()) "" else url("p/$produitId").toString()
+
+    /** Avis d'une cliente sur une commande livrée (code et téléphone de la commande). */
+    suspend fun donnerAvis(code: String, telephone: String, note: Int, texte: String, photo: FichierLocal?): String {
+        val corps = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("code", code).addFormDataPart("telephone", telephone)
+            .addFormDataPart("note", note.toString()).addFormDataPart("texte", texte.trim())
+        if (photo != null) corps.addFormDataPart("photo", nomPropre(photo.nom, "photo.jpg"), flux(photo))
+        return appel(Request.Builder().url(url("api/swipizy/avis")).post(corps.build())).optString("message")
+    }
+
+    /** Garantie SWIPIZY : signaler un problème après la livraison. */
+    suspend fun reclamer(code: String, telephone: String, motif: String, texte: String, photo: FichierLocal?): String {
+        val corps = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("code", code).addFormDataPart("telephone", telephone)
+            .addFormDataPart("motif", motif).addFormDataPart("texte", texte.trim())
+        if (photo != null) corps.addFormDataPart("photo", nomPropre(photo.nom, "photo.jpg"), flux(photo))
+        return appel(Request.Builder().url(url("api/swipizy/reclamation")).post(corps.build())).optString("message")
+    }
+
+    /** Compteur anonyme : "vue", "partage" ou "favori" (retire = favori enlevé). */
+    suspend fun stat(produitId: String, type: String, retire: Boolean = false) {
+        post("api/swipizy/stat", JSONObject().put("produit", produitId).put("type", type).put("retire", retire))
+    }
 
     suspend fun commander(d: DemandeCommande): CommandeConfirmee {
         val corps = JSONObject()
@@ -202,10 +251,14 @@ class SwipizyApi(
         get("api/swipizy/gerant/produits", if (statut != null) mapOf("statut" to statut) else emptyMap(), authentifie = true),
     )
 
-    suspend fun prixer(id: String, prixMarche: List<Int>, sources: String): Pair<CalculPrix, ProduitGerant> {
+    suspend fun prixer(
+        id: String, prixMarche: List<Int>, sources: String,
+        titreAr: String = "", descriptionAr: String = "", motsCles: String = "",
+    ): Pair<CalculPrix, ProduitGerant> {
         val o = post(
             "api/swipizy/gerant/prixer",
-            JSONObject().put("id", id).put("prixMarche", JSONArray(prixMarche)).put("sources", sources.trim()),
+            JSONObject().put("id", id).put("prixMarche", JSONArray(prixMarche)).put("sources", sources.trim())
+                .put("titreAr", titreAr.trim()).put("descriptionAr", descriptionAr.trim()).put("motsCles", motsCles.trim()),
             authentifie = true,
         )
         return Json.calcul(o.optJSONObject("calcul") ?: JSONObject()) to Json.produitGerant(o.optJSONObject("produit") ?: JSONObject())
@@ -229,6 +282,39 @@ class SwipizyApi(
         post("api/swipizy/gerant/grossiste-decision", JSONObject().put("id", id).put("accepter", accepter).put("motif", motif.trim()), authentifie = true)
     }
 
+    suspend fun noterAppel(id: String): CommandeGerant =
+        Json.commandeGerant(post("api/swipizy/gerant/appel", JSONObject().put("id", id), authentifie = true))
+
+    suspend fun verifierGrossiste(id: String, verifie: Boolean) {
+        post("api/swipizy/gerant/grossiste-verifier", JSONObject().put("id", id).put("verifie", verifie), authentifie = true)
+    }
+
+    suspend fun avisGerant(statut: String): List<AvisGerant> =
+        Json.avisGerants(get("api/swipizy/gerant/avis", mapOf("statut" to statut), authentifie = true))
+
+    suspend fun decisionAvis(id: String, publier: Boolean) {
+        post("api/swipizy/gerant/avis-decision", JSONObject().put("id", id).put("publier", publier), authentifie = true)
+    }
+
+    suspend fun reclamationsGerant(statut: String?): List<ReclamationGerant> = Json.reclamations(
+        get("api/swipizy/gerant/reclamations", if (statut != null) mapOf("statut" to statut) else emptyMap(), authentifie = true),
+    )
+
+    suspend fun decisionReclamation(id: String, accepter: Boolean, reponse: String) {
+        post(
+            "api/swipizy/gerant/reclamation-decision",
+            JSONObject().put("id", id).put("accepter", accepter).put("reponse", reponse.trim()),
+            authentifie = true,
+        )
+    }
+
+    /** Photo protégée d'une réclamation : jeton de fichier valable quelques minutes (gérant). */
+    suspend fun photoReclamation(id: String, nom: String): String {
+        if (nom.isBlank()) return ""
+        val jetonFichier = post("api/files/token", JSONObject(), authentifie = true).optString("token")
+        return url("api/files/reclamations/$id/$nom", mapOf("token" to jetonFichier)).toString()
+    }
+
     suspend fun reglages(): Reglages = Json.reglages(get("api/swipizy/gerant/reglages", authentifie = true))
 
     suspend fun sauverReglages(r: Reglages): Reglages = Json.reglages(
@@ -236,7 +322,8 @@ class SwipizyApi(
             "api/swipizy/gerant/reglages",
             JSONObject().put("ecartDzd", r.ecartDzd).put("arrondiDzd", r.arrondiDzd).put("margeMinDzd", r.margeMinDzd)
                 .put("tauxRefusPct", r.tauxRefusPct).put("fraisRetourDzd", r.fraisRetourDzd)
-                .put("livraisonDomicileDzd", r.livraisonDomicileDzd).put("livraisonRelaisDzd", r.livraisonRelaisDzd),
+                .put("livraisonDomicileDzd", r.livraisonDomicileDzd).put("livraisonRelaisDzd", r.livraisonRelaisDzd)
+                .put("delaiReclamationJours", r.delaiReclamationJours),
             authentifie = true,
         ),
     )

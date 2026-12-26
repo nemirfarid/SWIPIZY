@@ -128,6 +128,19 @@ private fun MesProduits(vm: SwipizyViewModel, onDeposer: () -> Unit) {
                         Spacer(Modifier.height(8.dp))
                         Text(p.motif, style = MaterialTheme.typography.bodySmall, color = Couleurs.Ambre)
                     }
+                    // Statistiques de la vidéo : ce qui fait vendre, et les colis refusés.
+                    p.stats?.let { st ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "${st.vues} vues · ${st.favoris} favoris · ${st.partages} partages · ${st.commandes} commandes",
+                            style = MaterialTheme.typography.bodySmall, color = Couleurs.Texte,
+                        )
+                        Text(
+                            "${st.livrees} livrées · ${st.retournees} refusées" +
+                                (if (st.nbAvis > 0) " · note ${dz.swipizy.core.Notes.texte(st.noteX10)}/5 (${st.nbAvis} avis)" else ""),
+                            style = MaterialTheme.typography.bodySmall, color = Couleurs.Texte2,
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         BoutonContour("Stock et prix", { aModifier = p }, Modifier.weight(1f))

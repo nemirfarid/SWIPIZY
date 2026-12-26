@@ -60,6 +60,18 @@ import dz.swipizy.app.ui.components.Etiquette
 import dz.swipizy.app.ui.components.Puce
 import dz.swipizy.app.ui.theme.Couleurs
 import dz.swipizy.core.Dinars
+import dz.swipizy.core.MotifReclamation
+import dz.swipizy.core.Notes
+import dz.swipizy.app.data.ReclamationGerant
+import dz.swipizy.app.ui.components.CinqEtoiles
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.rounded.RateReview
+import androidx.compose.material.icons.rounded.VerifiedUser
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import dz.swipizy.core.ModeLivraison
 import dz.swipizy.core.Saisie
 import dz.swipizy.core.StatutCommande
@@ -76,7 +88,7 @@ fun GerantEspace(vm: SwipizyViewModel) {
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val noms = listOf("Produits", "Commandes", "Grossistes", "Réglages")
+            val noms = listOf("Produits", "Commandes", "Avis", "Garantie", "Grossistes", "Réglages")
             items(noms.size) { i -> Puce(noms[i], onglet == i, { onglet = i }) }
         }
         if (vm.chargementPro) {
@@ -88,7 +100,9 @@ fun GerantEspace(vm: SwipizyViewModel) {
             when (onglet) {
                 0 -> ProduitsGerant(vm)
                 1 -> CommandesGerant(vm)
-                2 -> GrossistesGerant(vm)
+                2 -> AvisGerantListe(vm)
+                3 -> ReclamationsGerant(vm)
+                4 -> GrossistesGerant(vm)
                 else -> ReglagesGerant(vm)
             }
         }
@@ -160,6 +174,9 @@ private fun DialoguePrix(vm: SwipizyViewModel, p: ProduitGerant, onFermer: () ->
     var p2 by remember { mutableStateOf(existants[1]) }
     var p3 by remember { mutableStateOf(existants[2]) }
     var sources by remember { mutableStateOf(p.sourcesMarche) }
+    var titreAr by remember { mutableStateOf(p.base.titreAr) }
+    var descriptionAr by remember { mutableStateOf(p.base.descriptionAr) }
+    var motsCles by remember { mutableStateOf(p.motsCles) }
     val valeurs = listOf(p1, p2, p3).map { Saisie.montant(it) }
     val valide = valeurs.all { it != null && it > 0 }
     AlertDialog(
@@ -177,11 +194,16 @@ private fun DialoguePrix(vm: SwipizyViewModel, p: ProduitGerant, onFermer: () ->
                 Champ(p2, { p2 = it }, "Boutique 2 (DA)", clavier = KeyboardType.Number)
                 Champ(p3, { p3 = it }, "Boutique 3 (DA)", clavier = KeyboardType.Number)
                 Champ(sources, { sources = it.take(600) }, "Où (Ouedkniss, boutique…)", lignes = 2)
+                Spacer(Modifier.height(8.dp))
+                Text("Pour les clientes arabophones et la recherche (facultatif) :", style = MaterialTheme.typography.bodySmall, color = Couleurs.Texte2)
+                Champ(titreAr, { titreAr = it.take(90) }, "Titre en arabe")
+                Champ(descriptionAr, { descriptionAr = it.take(1200) }, "Description en arabe", lignes = 2)
+                Champ(motsCles, { motsCles = it.take(300) }, "Mots-clés (darija, autres noms)", aide = "Exemple : khallat, blender, ماكينة")
             }
         },
         confirmButton = {
             TextButton(enabled = valide && !vm.chargementPro, onClick = {
-                vm.prixer(p.base.id, valeurs.map { it ?: 0 }, sources, onFermer)
+                vm.prixer(p.base.id, valeurs.map { it ?: 0 }, sources, titreAr, descriptionAr, motsCles, onFermer)
             }) { Text("Calculer et publier", color = Couleurs.Corail) }
         },
         dismissButton = { TextButton(onClick = onFermer) { Text("Annuler", color = Couleurs.Texte2) } },
@@ -221,16 +243,28 @@ private fun CommandesGerant(vm: SwipizyViewModel) {
             item { EtatVide(Icons.Rounded.Inventory2, "Aucune commande", "Les commandes des clientes arrivent ici. Appelez chaque cliente avant de confirmer.") }
         }
         items(vm.commandesGerant, key = { it.id }) { c ->
-            CarteCommandeGerant(c, onAppeler = {
-                contexte.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.telephone)))
-            }) { s -> vm.changerStatut(c.id, s.name) }
+            CarteCommandeGerant(
+                c,
+                onAppeler = {
+                    vm.noterAppel(c.id)
+                    contexte.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.telephone)))
+                },
+                onWhatsApp = {
+                    val texte = "Bonjour ${c.nom}, c'est SWIPIZY. Vous avez commandé ${c.quantite} × ${c.titreProduit} " +
+                        "(${Dinars.format(c.totalDzd)} à payer à la livraison, code ${c.code}). Pouvez-vous confirmer votre commande ?"
+                    Notes.lienWhatsApp(c.telephone, texte)?.let { lien ->
+                        vm.noterAppel(c.id)
+                        runCatching { contexte.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(lien))) }
+                    }
+                },
+            ) { s -> vm.changerStatut(c.id, s.name) }
         }
     }
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun CarteCommandeGerant(c: CommandeGerant, onAppeler: () -> Unit, onStatut: (StatutCommande) -> Unit) {
+private fun CarteCommandeGerant(c: CommandeGerant, onAppeler: () -> Unit, onWhatsApp: () -> Unit, onStatut: (StatutCommande) -> Unit) {
     Carte {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -246,7 +280,26 @@ private fun CarteCommandeGerant(c: CommandeGerant, onAppeler: () -> Unit, onStat
                     Text(c.nom, style = MaterialTheme.typography.titleSmall)
                     Text(c.telephone, style = MaterialTheme.typography.bodyMedium, color = Couleurs.Texte2)
                 }
+                IconButton(onClick = onWhatsApp) { Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = "Écrire sur WhatsApp", tint = Couleurs.Menthe) }
                 IconButton(onClick = onAppeler) { Icon(Icons.Rounded.Call, contentDescription = "Appeler la cliente", tint = Couleurs.Menthe) }
+            }
+            // Anti-refus : historique du numéro et nombre d'essais d'appel.
+            val h = c.historique
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (c.aRisque) {
+                    Etiquette("À risque", Couleurs.Rouge)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(
+                    "Ce numéro : ${h.livrees} livrée(s), ${h.retournees} refusée(s), ${h.annulees} annulée(s)",
+                    style = MaterialTheme.typography.bodySmall, color = if (c.aRisque) Couleurs.Rouge else Couleurs.Texte2,
+                )
+            }
+            if (c.tentativesAppel > 0) {
+                Text(
+                    "${c.tentativesAppel} essai(s) d'appel, dernier le ${c.dernierAppel.take(16).replace('T', ' ')}",
+                    style = MaterialTheme.typography.bodySmall, color = Couleurs.Ambre,
+                )
             }
             val wilaya = Wilayas.parCode(c.wilayaCode)?.libelle ?: "Wilaya ${c.wilayaCode}"
             val mode = if (c.modeLivraison == ModeLivraison.RELAIS.code) ModeLivraison.RELAIS.libelle else ModeLivraison.DOMICILE.libelle
@@ -300,6 +353,18 @@ private fun GrossistesGerant(vm: SwipizyViewModel) {
                             StatutGrossiste.REFUSE -> Couleurs.Rouge
                         })
                     }
+                    if (g.statut == StatutGrossiste.VALIDE) {
+                        Spacer(Modifier.height(10.dp))
+                        if (g.verifie) {
+                            Etiquette("Badge vérifié", Couleurs.Bleu)
+                            Spacer(Modifier.height(6.dp))
+                            BoutonContour("Retirer le badge", { vm.verifierGrossiste(g.id, false) }, couleur = Couleurs.Rouge)
+                        } else {
+                            Text("Donnez le badge après avoir vu le registre de commerce et une vidéo du stock.", style = MaterialTheme.typography.bodySmall, color = Couleurs.Texte2)
+                            Spacer(Modifier.height(6.dp))
+                            BoutonDegrade("Donner le badge vérifié", { vm.verifierGrossiste(g.id, true) }, hauteur = 46.dp)
+                        }
+                    }
                     if (g.statut != StatutGrossiste.VALIDE) {
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -327,7 +392,8 @@ private fun ReglagesGerant(vm: SwipizyViewModel) {
     var retour by remember(r) { mutableStateOf(r.fraisRetourDzd.toString()) }
     var domicile by remember(r) { mutableStateOf(r.livraisonDomicileDzd.toString()) }
     var relais by remember(r) { mutableStateOf(r.livraisonRelaisDzd.toString()) }
-    val valeurs = listOf(ecart, arrondi, marge, taux, retour, domicile, relais).map { Saisie.montant(it) }
+    var delai by remember(r) { mutableStateOf(r.delaiReclamationJours.toString()) }
+    val valeurs = listOf(ecart, arrondi, marge, taux, retour, domicile, relais, delai).map { Saisie.montant(it) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
         Carte {
             Column {
@@ -351,17 +417,144 @@ private fun ReglagesGerant(vm: SwipizyViewModel) {
                 Champ(relais, { relais = it }, "Livraison en point relais (DA)", clavier = KeyboardType.Number)
             }
         }
+        Spacer(Modifier.height(12.dp))
+        Carte {
+            Column {
+                Text("Garantie SWIPIZY", style = MaterialTheme.typography.titleMedium)
+                Text("Nombre de jours après la livraison pour signaler un problème (1 à 30).", style = MaterialTheme.typography.bodySmall, color = Couleurs.Texte2)
+                Champ(delai, { delai = it }, "Délai (jours)", clavier = KeyboardType.Number)
+            }
+        }
         Spacer(Modifier.height(16.dp))
         BoutonDegrade(
             "Enregistrer",
             onClick = {
                 val v = valeurs.map { it ?: 0 }
-                vm.sauverReglages(Reglages(v[0], v[1], v[2], v[3], v[4], v[5], v[6]))
+                vm.sauverReglages(Reglages(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]))
             },
             actif = valeurs.all { it != null },
             enCours = vm.chargementPro,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Avis des clientes à publier ou refuser (un avis négatif honnête reste publié). */
+@Composable
+private fun AvisGerantListe(vm: SwipizyViewModel) {
+    LaunchedEffect(Unit) { vm.chargerAvisGerant() }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Puce("À vérifier", vm.filtreAvis == "EN_ATTENTE", { vm.chargerAvisGerant("EN_ATTENTE") }) }
+                item { Puce("Publiés", vm.filtreAvis == "PUBLIE", { vm.chargerAvisGerant("PUBLIE") }) }
+                item { Puce("Refusés", vm.filtreAvis == "REFUSE", { vm.chargerAvisGerant("REFUSE") }) }
+            }
+        }
+        if (vm.avisGerant.isEmpty()) {
+            item { EtatVide(Icons.Rounded.RateReview, "Aucun avis", "Les clientes livrées donnent leur avis depuis « Commandes ». Publiez-les ici.") }
+        }
+        items(vm.avisGerant, key = { it.avis.id }) { a ->
+            Carte {
+                Column {
+                    Text(a.titreProduit, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(a.avis.prenom, style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.width(8.dp))
+                        CinqEtoiles(a.avis.note, 16.dp)
+                    }
+                    if (a.avis.texte.isNotBlank()) Text(a.avis.texte, style = MaterialTheme.typography.bodyMedium, color = Couleurs.Texte2)
+                    val photo = vm.api.photoAvis(a.avis.id, a.avis.photo)
+                    if (photo.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        AsyncImage(model = photo, contentDescription = "Photo de la cliente", contentScale = ContentScale.Crop, modifier = Modifier.size(120.dp).clip(RoundedCornerShape(12.dp)))
+                    }
+                    if (a.statut == "EN_ATTENTE") {
+                        Spacer(Modifier.height(10.dp))
+                        Text("Publiez aussi les avis négatifs honnêtes : refusez seulement insultes, numéros ou publicité.", style = MaterialTheme.typography.bodySmall, color = Couleurs.Ambre)
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BoutonDegrade("Publier", { vm.decisionAvis(a.avis.id, true) }, Modifier.weight(1f), hauteur = 46.dp)
+                            BoutonContour("Refuser", { vm.decisionAvis(a.avis.id, false) }, Modifier.weight(1f), couleur = Couleurs.Rouge)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Garantie SWIPIZY : problèmes signalés après livraison, avec la commande et la cliente à rappeler. */
+@Composable
+private fun ReclamationsGerant(vm: SwipizyViewModel) {
+    LaunchedEffect(Unit) { vm.chargerReclamations() }
+    val contexte = LocalContext.current
+    var reponsePour by remember { mutableStateOf<Pair<ReclamationGerant, Boolean>?>(null) }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Puce("Ouvertes", vm.filtreReclamations == "OUVERTE", { vm.chargerReclamations("OUVERTE") }) }
+                item { Puce("Acceptées", vm.filtreReclamations == "ACCEPTEE", { vm.chargerReclamations("ACCEPTEE") }) }
+                item { Puce("Refusées", vm.filtreReclamations == "REFUSEE", { vm.chargerReclamations("REFUSEE") }) }
+                item { Puce("Toutes", vm.filtreReclamations == null, { vm.chargerReclamations(null) }) }
+            }
+        }
+        if (vm.reclamations.isEmpty()) {
+            item { EtatVide(Icons.Rounded.VerifiedUser, "Aucun problème signalé", "Les clientes signalent un colis abîmé, différent ou incomplet depuis « Commandes ».") }
+        }
+        items(vm.reclamations, key = { it.id }) { r ->
+            val motif = runCatching { MotifReclamation.valueOf(r.motif).libelle }.getOrDefault(r.motif)
+            Carte {
+                Column {
+                    Text(motif, style = MaterialTheme.typography.titleMedium, color = Couleurs.Ambre)
+                    r.commande?.let { c ->
+                        Text("${c.quantite} × ${c.titreProduit} · code ${c.code}", style = MaterialTheme.typography.bodySmall, color = Couleurs.Texte2)
+                        Text("${c.nom} · ${c.telephone}", style = MaterialTheme.typography.bodySmall, color = Couleurs.Texte2)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("« ${r.texte} »", style = MaterialTheme.typography.bodyMedium)
+                    if (r.photo.isNotBlank()) {
+                        TextButton(onClick = {
+                            vm.ouvrirPhotoReclamation(r) { url -> runCatching { contexte.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+                        }) { Text("Voir la photo", color = Couleurs.Corail) }
+                    }
+                    if (r.reponse.isNotBlank()) Text("Réponse : ${r.reponse}", style = MaterialTheme.typography.bodySmall, color = Couleurs.Menthe)
+                    if (r.statut == "OUVERTE") {
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            r.commande?.let { c ->
+                                IconButton(onClick = { contexte.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.telephone))) }) {
+                                    Icon(Icons.Rounded.Call, contentDescription = "Appeler la cliente", tint = Couleurs.Menthe)
+                                }
+                            }
+                            BoutonDegrade("Accepter", { reponsePour = r to true }, Modifier.weight(1f), hauteur = 46.dp)
+                            BoutonContour("Refuser", { reponsePour = r to false }, Modifier.weight(1f), couleur = Couleurs.Rouge)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    reponsePour?.let { (r, accepter) ->
+        var reponse by remember(r.id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { reponsePour = null },
+            containerColor = Couleurs.Surface,
+            title = { Text(if (accepter) "Solution proposée" else "Pourquoi refuser ?") },
+            text = {
+                Champ(
+                    reponse, { reponse = it.take(600) },
+                    if (accepter) "Ex. : échange gratuit envoyé demain" else "Ex. : le produit est conforme à la vidéo",
+                    lignes = 2, aide = "La cliente voit cette réponse dans son suivi.",
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = reponse.trim().length >= 3 && !vm.chargementPro, onClick = {
+                    vm.decisionReclamation(r.id, accepter, reponse) { reponsePour = null }
+                }) { Text("Enregistrer", color = Couleurs.Corail) }
+            },
+            dismissButton = { TextButton(onClick = { reponsePour = null }) { Text("Annuler", color = Couleurs.Texte2) } },
+        )
     }
 }

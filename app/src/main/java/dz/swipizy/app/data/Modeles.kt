@@ -17,6 +17,49 @@ data class ProduitPublic(
     val affiche: String,
     val stock: Int,
     val prixDetailDzd: Int,
+    val titreAr: String = "",
+    val descriptionAr: String = "",
+    val grossiste: String = "",
+    val vendeurNom: String = "",
+    val vendeurVerifie: Boolean = false,
+    val noteX10: Int = 0,
+    val nbAvis: Int = 0,
+) {
+    /** Titre et description en arabe quand le gérant les a écrits, sinon en français. */
+    fun titreEn(arabe: Boolean): String = if (arabe && titreAr.isNotBlank()) titreAr else titre
+    fun descriptionEn(arabe: Boolean): String = if (arabe && descriptionAr.isNotBlank()) descriptionAr else description
+}
+
+/** Avis publié d'une cliente (prénom seulement). */
+data class Avis(val id: String, val prenom: String, val note: Int, val texte: String, val photo: String, val creee: String)
+
+data class AvisProduit(val noteX10: Int, val nbAvis: Int, val items: List<Avis>)
+
+/** Vitrine publique d'un grossiste : jamais de téléphone ni d'adresse. */
+data class Vitrine(
+    val id: String,
+    val nom: String,
+    val verifie: Boolean,
+    val wilayaCode: Int,
+    val depuis: String,
+    val noteX10: Int,
+    val nbAvis: Int,
+    val ventes: Int,
+    val produits: List<ProduitPublic>,
+)
+
+data class StatsProduit(
+    val vues: Int, val partages: Int, val favoris: Int, val commandes: Int, val livrees: Int, val retournees: Int,
+    val noteX10: Int, val nbAvis: Int,
+)
+
+data class Historique(val livrees: Int, val retournees: Int, val annulees: Int)
+
+data class AvisGerant(val avis: Avis, val statut: String, val produitId: String, val titreProduit: String)
+
+data class ReclamationGerant(
+    val id: String, val motif: String, val texte: String, val photo: String, val statut: String, val reponse: String,
+    val creee: String, val commande: CommandeGerant?,
 )
 
 data class Livraison(val domicileDzd: Int, val relaisDzd: Int)
@@ -50,6 +93,11 @@ data class SuiviCommande(
     val modeLivraison: String,
     val statut: StatutCommande?,
     val creee: String,
+    val peutDonnerAvis: Boolean = false,
+    val peutReclamer: Boolean = false,
+    val delaiReclamationJours: Int = 3,
+    val reclamationStatut: String = "",
+    val reclamationReponse: String = "",
 )
 
 /** Commande gardée sur le téléphone de la cliente pour la suivre sans compte. */
@@ -81,6 +129,9 @@ data class ProduitGrossiste(
     val prixGrosDzd: Int,
     val statut: StatutProduit?,
     val motif: String,
+    val titreAr: String = "",
+    val descriptionAr: String = "",
+    val stats: StatsProduit? = null,
 )
 
 data class ProduitGerant(
@@ -91,6 +142,8 @@ data class ProduitGerant(
     val margeDzd: Int,
     val grossisteNom: String,
     val grossisteTelephone: String,
+    val motsCles: String = "",
+    val vendeurVerifie: Boolean = false,
 )
 
 data class CalculPrix(val ok: Boolean, val prixDetailDzd: Int, val margeDzd: Int, val reserveDzd: Int, val plusBasDzd: Int, val motif: String)
@@ -124,6 +177,10 @@ data class CommandeGerant(
     val note: String,
     val statut: StatutCommande?,
     val creee: String,
+    val tentativesAppel: Int = 0,
+    val dernierAppel: String = "",
+    val historique: Historique = Historique(0, 0, 0),
+    val aRisque: Boolean = false,
 )
 
 data class Grossiste(
@@ -135,6 +192,7 @@ data class Grossiste(
     val email: String,
     val statut: StatutGrossiste?,
     val motifRefus: String,
+    val verifie: Boolean = false,
 )
 
 data class Reglages(
@@ -145,6 +203,7 @@ data class Reglages(
     val fraisRetourDzd: Int,
     val livraisonDomicileDzd: Int,
     val livraisonRelaisDzd: Int,
+    val delaiReclamationJours: Int = 3,
 )
 
 /** Lecture des réponses du serveur (org.json, sans réflexion : rien à garder pour R8). */
@@ -163,7 +222,45 @@ object Json {
         id = o.s("id"), titre = o.s("titre"), description = o.s("description"),
         categorie = Categorie.de(o.s("categorie")), video = o.s("video"), affiche = o.s("affiche"),
         stock = o.i("stock"), prixDetailDzd = o.i("prixDetailDzd"),
+        titreAr = o.s("titreAr"), descriptionAr = o.s("descriptionAr"), grossiste = o.s("grossiste"),
+        vendeurNom = o.s("vendeurNom"), vendeurVerifie = o.optBoolean("vendeurVerifie", false),
+        noteX10 = o.i("noteX10"), nbAvis = o.i("nbAvis"),
     )
+
+    /** Produit gardé sur le téléphone (favoris) : mêmes clés que le serveur. */
+    fun versJson(p: ProduitPublic): JSONObject = JSONObject()
+        .put("id", p.id).put("titre", p.titre).put("description", p.description).put("categorie", p.categorie?.name ?: "")
+        .put("video", p.video).put("affiche", p.affiche).put("stock", p.stock).put("prixDetailDzd", p.prixDetailDzd)
+        .put("titreAr", p.titreAr).put("descriptionAr", p.descriptionAr).put("grossiste", p.grossiste)
+        .put("vendeurNom", p.vendeurNom).put("vendeurVerifie", p.vendeurVerifie).put("noteX10", p.noteX10).put("nbAvis", p.nbAvis)
+
+    fun avis(o: JSONObject) = Avis(
+        id = o.s("id"), prenom = o.s("prenom"), note = o.i("note"), texte = o.s("texte"), photo = o.s("photo"), creee = o.s("created"),
+    )
+
+    fun avisProduit(o: JSONObject) = AvisProduit(o.i("noteX10"), o.i("nbAvis"), o.items().map(::avis))
+
+    fun vitrine(o: JSONObject): Vitrine {
+        val a = o.optJSONArray("produits")
+        val produits = if (a == null) emptyList() else (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map(::produitPublic)
+        return Vitrine(
+            id = o.s("id"), nom = o.s("nom"), verifie = o.optBoolean("verifie", false), wilayaCode = o.i("wilayaCode"),
+            depuis = o.s("depuis"), noteX10 = o.i("noteX10"), nbAvis = o.i("nbAvis"), ventes = o.i("ventes"), produits = produits,
+        )
+    }
+
+    fun stats(o: JSONObject?): StatsProduit? = o?.let {
+        StatsProduit(it.i("vues"), it.i("partages"), it.i("favoris"), it.i("commandes"), it.i("livrees"), it.i("retournees"), it.i("noteX10"), it.i("nbAvis"))
+    }
+
+    fun avisGerant(o: JSONObject) = AvisGerant(avis(o), o.s("statut"), o.s("produit"), o.s("titreProduit"))
+    fun avisGerants(o: JSONObject) = o.items().map(::avisGerant)
+
+    fun reclamation(o: JSONObject) = ReclamationGerant(
+        id = o.s("id"), motif = o.s("motif"), texte = o.s("texte"), photo = o.s("photo"), statut = o.s("statut"),
+        reponse = o.s("reponse"), creee = o.s("created"), commande = o.optJSONObject("commande")?.let(::commandeGerant),
+    )
+    fun reclamations(o: JSONObject) = o.items().map(::reclamation)
 
     fun livraison(o: JSONObject) = Livraison(o.i("domicileDzd"), o.i("relaisDzd"))
 
@@ -172,10 +269,16 @@ object Json {
         prixUnitaireDzd = o.i("prixUnitaireDzd"), livraisonDzd = o.i("livraisonDzd"), totalDzd = o.i("totalDzd"),
     )
 
-    fun suivi(o: JSONObject) = SuiviCommande(
-        code = o.s("code"), titreProduit = o.s("titreProduit"), quantite = o.i("quantite"), totalDzd = o.i("totalDzd"),
-        modeLivraison = o.s("modeLivraison"), statut = StatutCommande.de(o.s("statut")), creee = o.s("created"),
-    )
+    fun suivi(o: JSONObject): SuiviCommande {
+        val r = o.optJSONObject("reclamation")
+        return SuiviCommande(
+            code = o.s("code"), titreProduit = o.s("titreProduit"), quantite = o.i("quantite"), totalDzd = o.i("totalDzd"),
+            modeLivraison = o.s("modeLivraison"), statut = StatutCommande.de(o.s("statut")), creee = o.s("created"),
+            peutDonnerAvis = o.optBoolean("peutDonnerAvis", false), peutReclamer = o.optBoolean("peutReclamer", false),
+            delaiReclamationJours = o.optInt("delaiReclamationJours", 3),
+            reclamationStatut = r?.s("statut") ?: "", reclamationReponse = r?.s("reponse") ?: "",
+        )
+    }
 
     fun utilisateur(o: JSONObject) = Utilisateur(
         id = o.s("id"), email = o.s("email"), nom = o.s("name"), entreprise = o.s("entreprise"), role = o.s("role"),
@@ -188,6 +291,7 @@ object Json {
         id = o.s("id"), titre = o.s("titre"), description = o.s("description"), categorie = Categorie.de(o.s("categorie")),
         video = o.s("video"), affiche = o.s("affiche"), stock = o.i("stock"), prixGrosDzd = o.i("prixGrosDzd"),
         statut = StatutProduit.de(o.s("statut")), motif = o.s("motif"),
+        titreAr = o.s("titreAr"), descriptionAr = o.s("descriptionAr"), stats = stats(o.optJSONObject("stats")),
     )
 
     fun produitsGrossiste(o: JSONObject) = o.items().map(::produitGrossiste)
@@ -199,6 +303,7 @@ object Json {
             base = produitGrossiste(o), prixMarche = marche, sourcesMarche = o.s("sourcesMarche"),
             prixDetailDzd = o.i("prixDetailDzd"), margeDzd = o.i("margeDzd"),
             grossisteNom = o.s("grossisteNom"), grossisteTelephone = o.s("grossisteTelephone"),
+            motsCles = o.s("motsCles"), vendeurVerifie = o.optBoolean("vendeurVerifie", false),
         )
     }
 
@@ -223,7 +328,11 @@ object Json {
         duAuGrossisteDzd = o.i("duAuGrossisteDzd"), nom = o.s("nom"), telephone = o.s("telephone"),
         wilayaCode = o.i("wilayaCode"), commune = o.s("commune"), adresse = o.s("adresse"),
         modeLivraison = o.s("modeLivraison"), note = o.s("note"), statut = StatutCommande.de(o.s("statut")),
-        creee = o.s("created"),
+        creee = o.s("created"), tentativesAppel = o.i("tentativesAppel"), dernierAppel = o.s("dernierAppel"),
+        historique = o.optJSONObject("historique").let { h ->
+            if (h == null) Historique(0, 0, 0) else Historique(h.optInt("livrees"), h.optInt("retournees"), h.optInt("annulees"))
+        },
+        aRisque = o.optBoolean("aRisque", false),
     )
 
     fun commandesGerant(o: JSONObject) = o.items().map(::commandeGerant)
@@ -231,7 +340,7 @@ object Json {
     fun grossiste(o: JSONObject) = Grossiste(
         id = o.s("id"), nom = o.s("nom"), entreprise = o.s("entreprise"), telephone = o.s("telephone"),
         wilayaCode = o.i("wilayaCode"), email = o.s("email"), statut = StatutGrossiste.de(o.s("statutGrossiste")),
-        motifRefus = o.s("motifRefus"),
+        motifRefus = o.s("motifRefus"), verifie = o.optBoolean("verifie", false),
     )
 
     fun grossistes(o: JSONObject) = o.items().map(::grossiste)
@@ -240,6 +349,7 @@ object Json {
         ecartDzd = o.i("ecartDzd"), arrondiDzd = o.i("arrondiDzd"), margeMinDzd = o.i("margeMinDzd"),
         tauxRefusPct = o.i("tauxRefusPct"), fraisRetourDzd = o.i("fraisRetourDzd"),
         livraisonDomicileDzd = o.i("livraisonDomicileDzd"), livraisonRelaisDzd = o.i("livraisonRelaisDzd"),
+        delaiReclamationJours = o.optInt("delaiReclamationJours", 3),
     )
 
     /**

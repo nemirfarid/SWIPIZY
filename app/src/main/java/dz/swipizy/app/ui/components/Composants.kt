@@ -183,15 +183,16 @@ fun Champ(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChoixWilaya(code: Int, onChoix: (Wilaya) -> Unit, modifier: Modifier = Modifier, erreur: String? = null) {
+fun ChoixWilaya(code: Int, onChoix: (Wilaya) -> Unit, modifier: Modifier = Modifier, erreur: String? = null, arabe: Boolean = false) {
     var ouvert by remember { mutableStateOf(false) }
     val choisie = Wilayas.parCode(code)
+    val nomAffiche: (Wilaya) -> String = { w -> if (arabe) w.code.toString().padStart(2, '0') + " - " + w.nomAr else w.libelle }
     ExposedDropdownMenuBox(expanded = ouvert, onExpandedChange = { ouvert = it }, modifier = modifier) {
         OutlinedTextField(
-            value = choisie?.libelle ?: "",
+            value = choisie?.let(nomAffiche) ?: "",
             onValueChange = {},
             readOnly = true,
-            label = { Text("Wilaya") },
+            label = { Text(if (arabe) "الولاية" else "Wilaya") },
             isError = erreur != null,
             supportingText = if (erreur != null) { { Text(erreur) } } else null,
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = ouvert) },
