@@ -1,0 +1,10 @@
+name: Sonde
+on:
+  push:
+    branches: [ "claude/**" ]
+jobs:
+  sonde:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo ok
