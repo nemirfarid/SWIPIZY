@@ -1,0 +1,25 @@
+*.iml
+.gradle
+.kotlin
+/local.properties
+/.idea
+.DS_Store
+/build
+build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.env
+*-debug.log
+pb_data/
+pb_ci_data/
+donnees/
+
+# Secrets et clés de signature : jamais dans le dépôt.
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pem

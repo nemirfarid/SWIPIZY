@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fond nuit dès l'ouverture : pas d'écran blanc avant le fil de vidéos. -->
+    <style name="Theme.Swipizy" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nuit</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/nuit</item>
+        <item name="android:colorAccent">@color/corail</item>
+    </style>
+</resources>
