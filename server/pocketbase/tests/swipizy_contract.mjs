@@ -199,6 +199,91 @@ check("le gérant change le prix de livraison", reg.json?.livraisonDomicileDzd =
 check("valeur hors limites refusée", (await call("POST", "/api/swipizy/gerant/reglages", { tauxRefusPct: 95 }, gerant.token)).status === 400);
 await call("POST", "/api/swipizy/gerant/reglages", { livraisonDomicileDzd: 600 }, gerant.token);
 
+
+// --- Fonctions premium ---
+const pubOne = await call("GET", `/api/swipizy/produit?id=${pid}`);
+check("produit partagé lisible, avec le nom du vendeur", pubOne.status === 200 && pubOne.json.vendeurNom === "Commerce grossiste" && pubOne.json.vendeurVerifie === false, pubOne.json);
+check("produit partagé sans prix caché ni compteur", pubOne.json && !("prixGrosDzd" in pubOne.json) && !("nbVues" in pubOne.json), pubOne.json);
+const page = await fetch(`${BASE}/p/${pid}`);
+const pageHtml = await page.text();
+check("page web de partage", page.status === 200 && pageHtml.includes("2 750 DA") && pageHtml.includes("swipizy://produit/" + pid), pageHtml.slice(0, 200));
+const pageXss = await fetch(`${BASE}/p/${encodeURIComponent("<script>")}`);
+check("page de partage d'un produit inconnu", pageXss.status === 200 && !(await pageXss.text()).includes("<script>"));
+
+const ar = await call("POST", "/api/swipizy/gerant/prixer", { id: pid, prixMarche: [2800, 3100, 2990], sources: "x", titreAr: "ميزان ذكي", motsCles: "mizane balance" }, gerant.token);
+check("le gérant ajoute le titre arabe et des mots-clés", ar.json?.produit?.titreAr === "ميزان ذكي" && ar.json?.produit?.motsCles === "mizane balance", ar.json);
+const r1 = await call("GET", `/api/swipizy/recherche?q=${encodeURIComponent("mizane")}`);
+check("recherche par mot de darija", r1.json?.items?.some((x) => x.id === pid), r1.json);
+const r2 = await call("GET", `/api/swipizy/recherche?q=${encodeURIComponent("ميزان")}`);
+check("recherche en arabe", r2.json?.items?.some((x) => x.id === pid), r2.json);
+const r3 = await call("GET", `/api/swipizy/recherche?q=balance&prixMax=2000`);
+check("filtre prix maximum", r3.status === 200 && !r3.json.items.some((x) => x.id === pid), r3.json);
+check("recherche sans prix caché", r1.json?.items?.every((x) => !("prixGrosDzd" in x) && !("margeDzd" in x)));
+
+check("statistique : vue comptée", (await call("POST", "/api/swipizy/stat", { produit: pid, type: "vue" })).status === 200);
+await call("POST", "/api/swipizy/stat", { produit: pid, type: "partage" });
+await call("POST", "/api/swipizy/stat", { produit: pid, type: "favori" });
+check("statistique inconnue refusée", (await call("POST", "/api/swipizy/stat", { produit: pid, type: "achat" })).status === 400);
+
+const vit = await call("GET", `/api/swipizy/vitrine?id=${grossiste.id}`);
+check("vitrine publique du grossiste, sans téléphone", vit.status === 200 && vit.json.nom === "Commerce grossiste" && !("telephone" in vit.json) && vit.json.produits.some((x) => x.id === pid), vit.json);
+check("vitrine d'un compte non grossiste refusée", (await call("GET", `/api/swipizy/vitrine?id=${gerant.id}`)).status === 404);
+check("badge réservé au gérant", (await call("POST", "/api/swipizy/gerant/grossiste-verifier", { id: grossiste.id, verifie: true }, grossiste.token)).status === 403);
+const verif = await call("POST", "/api/swipizy/gerant/grossiste-verifier", { id: grossiste.id, verifie: true }, gerant.token);
+check("le gérant donne le badge vérifié", verif.status === 200, verif.json);
+check("badge recopié sur le produit", (await call("GET", `/api/swipizy/produit?id=${pid}`)).json?.vendeurVerifie === true);
+
+// Commande livrée, puis avis et garantie.
+const o2 = await call("POST", "/api/swipizy/commander", { ...order, telephone: "0770000010", quantite: 1 });
+const lst = await call("GET", "/api/swipizy/gerant/commandes?statut=NOUVELLE", undefined, gerant.token);
+const c2 = lst.json.items.find((x) => x.code === o2.json.code);
+check("historique du numéro joint à la commande", c2?.historique?.livrees === 0 && c2?.aRisque === false, c2);
+const appel = await call("POST", "/api/swipizy/gerant/appel", { id: c2.id }, gerant.token);
+check("appel noté (tentatives)", appel.json?.tentativesAppel === 1 && !!appel.json?.dernierAppel, appel.json);
+check("noter un appel : réservé au gérant", (await call("POST", "/api/swipizy/gerant/appel", { id: c2.id }, grossiste.token)).status === 403);
+const avTot = await call("POST", "/api/swipizy/avis", { code: o2.json.code, telephone: "0770000010", note: 5, texte: "Top" });
+check("pas d'avis avant la livraison", avTot.status === 400, avTot.json);
+for (const st of ["CONFIRMEE", "TRANSMISE", "EXPEDIEE", "LIVREE"]) await call("POST", "/api/swipizy/gerant/commande-statut", { id: c2.id, statut: st }, gerant.token);
+const sv = await call("GET", `/api/swipizy/suivi?code=${o2.json.code}&telephone=0770000010`);
+check("suivi : avis et garantie possibles après livraison", sv.json?.peutDonnerAvis === true && sv.json?.peutReclamer === true && !!sv.json?.livreeLe, sv.json);
+check("avis refusé avec un autre téléphone", (await call("POST", "/api/swipizy/avis", { code: o2.json.code, telephone: "0550000000", note: 5 })).status === 404);
+const photo = new Blob([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")], { type: "image/png" });
+const fa = new FormData();
+fa.append("code", o2.json.code); fa.append("telephone", "0770000010"); fa.append("note", "4"); fa.append("texte", "Conforme à la vidéo, livré vite");
+fa.append("photo", photo, "colis.png");
+const av = await call("POST", "/api/swipizy/avis", fa);
+check("avis avec photo accepté après livraison", av.status === 200 && av.json.ok === true, av.json);
+check("un seul avis par commande", (await call("POST", "/api/swipizy/avis", { code: o2.json.code, telephone: "0770000010", note: 1 })).status === 400);
+check("avis pas encore public", (await call("GET", `/api/swipizy/avis?produit=${pid}`)).json?.items?.length === 0);
+const enAttente = await call("GET", "/api/swipizy/gerant/avis?statut=EN_ATTENTE", undefined, gerant.token);
+const avG = enAttente.json?.items?.find((x) => x.produit === pid);
+check("le gérant voit l'avis en attente avec sa photo", !!avG && !!avG.photo && avG.prenom === "Amina", enAttente.json);
+await call("POST", "/api/swipizy/gerant/avis-decision", { id: avG.id, publier: true }, gerant.token);
+const avPub = await call("GET", `/api/swipizy/avis?produit=${pid}`);
+check("avis publié : note 4,0 et prénom seulement", avPub.json?.nbAvis === 1 && avPub.json?.noteX10 === 40 && avPub.json.items[0].prenom === "Amina" && !("telephone" in avPub.json.items[0]), avPub.json);
+check("note visible sur le produit", (await call("GET", `/api/swipizy/produit?id=${pid}`)).json?.noteX10 === 40);
+const photoAvis = await fetch(`${BASE}/api/files/avis/${avG.id}/${avG.photo}`);
+check("photo d'un avis publié lisible", photoAvis.status === 200, photoAvis.status);
+
+const rc0 = await call("POST", "/api/swipizy/reclamation", { code: o2.json.code, telephone: "0770000010", motif: "VOLE", texte: "Cassé" });
+check("motif de réclamation inconnu refusé", rc0.status === 400, rc0.json);
+const rc = await call("POST", "/api/swipizy/reclamation", { code: o2.json.code, telephone: "0770000010", motif: "ABIME", texte: "La poignée est cassée" });
+check("garantie : problème signalé", rc.status === 200, rc.json);
+check("une seule réclamation par commande", (await call("POST", "/api/swipizy/reclamation", { code: o2.json.code, telephone: "0770000010", motif: "AUTRE", texte: "Encore" })).status === 400);
+check("réclamations réservées au gérant", (await call("GET", "/api/collections/reclamations/records")).json?.items?.length === 0);
+const rcs = await call("GET", "/api/swipizy/gerant/reclamations?statut=OUVERTE", undefined, gerant.token);
+const rcG = rcs.json?.items?.find((x) => x.commande?.code === o2.json.code);
+check("le gérant voit la réclamation avec la commande", rcG?.motif === "ABIME" && rcG?.commande?.telephone === "0770000010", rcs.json);
+await call("POST", "/api/swipizy/gerant/reclamation-decision", { id: rcG.id, accepter: true, reponse: "Échange gratuit envoyé" }, gerant.token);
+const sv2 = await call("GET", `/api/swipizy/suivi?code=${o2.json.code}&telephone=0770000010`);
+check("la cliente voit la réponse", sv2.json?.reclamation?.statut === "ACCEPTEE" && sv2.json?.peutReclamer === false && sv2.json?.peutDonnerAvis === false, sv2.json);
+
+const statsG = await call("GET", "/api/swipizy/grossiste/produits", undefined, grossiste.token);
+const st = statsG.json?.items?.find((x) => x.id === pid)?.stats;
+check("statistiques du grossiste par produit", st?.vues === 1 && st?.partages === 1 && st?.favoris === 1 && st?.livrees === 1 && st?.nbAvis === 1, st);
+const tamper2 = await call("PATCH", `${P}/${pid}`, { vendeurNom: "Faux", vendeurVerifie: false, noteX10: 50 }, grossiste.token);
+check("le grossiste ne change ni son nom public, ni son badge, ni sa note", tamper2.json?.vendeurNom === "Commerce grossiste" && tamper2.json?.vendeurVerifie === true && tamper2.json?.noteX10 === 40, tamper2.json);
+
 const retire = await call("PATCH", `${P}/${pid}`, { statut: "RETIRE" }, grossiste.token);
 check("le grossiste retire son produit", retire.json?.statut === "RETIRE", retire.json);
 check("produit retiré : plus de commande", (await call("POST", "/api/swipizy/commander", { ...order, telephone: "0770000003" })).status === 400);

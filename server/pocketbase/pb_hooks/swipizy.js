@@ -4,6 +4,8 @@
 const prix = require(`${__hooks}/prix.js`);
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const MAX_OUVERTES_PAR_TELEPHONE = 3;
+// Compteurs et note tenus par le serveur seulement.
+const CHAMPS_SERVEUR = ["noteX10", "nbAvis", "nbVues", "nbPartages", "nbFavoris"];
 const CATEGORIES = ["MAISON", "CUISINE", "BEAUTE", "MODE", "ENFANTS", "ELECTRONIQUE", "SPORT", "AUTO", "AUTRE"];
 
 function fail(message) {
@@ -60,6 +62,8 @@ function produitPourGrossiste(rec) {
     id: rec.id,
     titre: rec.getString("titre"),
     description: rec.getString("description"),
+    titreAr: rec.getString("titreAr"),
+    descriptionAr: rec.getString("descriptionAr"),
     categorie: rec.getString("categorie"),
     video: f.video,
     affiche: f.affiche,
@@ -79,6 +83,8 @@ function produitPourGerant(app, rec) {
   out.prixDetailDzd = rec.getInt("prixDetailDzd");
   out.margeDzd = rec.getInt("margeDzd");
   out.grossisteId = rec.getString("grossiste");
+  out.motsCles = rec.getString("motsCles");
+  out.vendeurVerifie = rec.getBool("vendeurVerifie");
   try {
     const g = app.findRecordById("users", out.grossisteId);
     out.grossisteNom = g.getString("entreprise") || g.getString("name");
@@ -112,10 +118,15 @@ function aDesPrixReleves(rec) {
 }
 
 /** Produit déposé par un grossiste : le serveur fixe le statut et vide les champs du gérant. */
-function preparerNouveauProduit(rec, body) {
+function preparerNouveauProduit(rec, body, auth) {
   // Champ caché : PocketBase ne le prend pas dans la requête d'un grossiste. L'appli l'envoie sous le nom « prixGros ».
   rec.set("prixGrosDzd", prixGrosDemande(body, 0));
   verifierChampsProduit(rec);
+  // Nom public du vendeur et badge : recopiés du compte, jamais choisis par l'appli.
+  rec.set("vendeurNom", auth ? (auth.getString("entreprise") || auth.getString("name")) : "");
+  rec.set("vendeurVerifie", !!(auth && auth.getString("verifieLe")));
+  for (const k of CHAMPS_SERVEUR) rec.set(k, 0);
+  rec.set("motsCles", "");
   for (const k of ["prixMarche1Dzd", "prixMarche2Dzd", "prixMarche3Dzd", "margeDzd", "prixDetailDzd"]) rec.set(k, 0);
   rec.set("sourcesMarche", "");
   rec.set("statut", "A_PRIXER");
@@ -132,6 +143,8 @@ function prixGrosDemande(body, defaut) {
 function verifierChampsProduit(rec) {
   rec.set("titre", texte(rec.get("titre")));
   rec.set("description", texte(rec.get("description")));
+  rec.set("titreAr", texte(rec.get("titreAr")).slice(0, 90));
+  rec.set("descriptionAr", texte(rec.get("descriptionAr")).slice(0, 1200));
   if (rec.getString("titre").length < 3) fail("Donnez un nom au produit.");
   if (CATEGORIES.indexOf(rec.getString("categorie")) < 0) fail("Choisissez une catégorie.");
   if (!(rec.getInt("prixGrosDzd") > 0)) fail("Indiquez votre prix de gros.");
@@ -142,7 +155,8 @@ function verifierChampsProduit(rec) {
 function preparerModificationProduit(app, rec, body) {
   const avant = rec.original();
   rec.set("prixGrosDzd", prixGrosDemande(body, avant.getInt("prixGrosDzd")));
-  for (const k of ["grossiste", "prixMarche1Dzd", "prixMarche2Dzd", "prixMarche3Dzd", "sourcesMarche", "margeDzd", "prixDetailDzd", "publieLe", "motif"]) {
+  for (const k of ["grossiste", "prixMarche1Dzd", "prixMarche2Dzd", "prixMarche3Dzd", "sourcesMarche", "margeDzd", "prixDetailDzd", "publieLe", "motif",
+    "vendeurNom", "vendeurVerifie", "motsCles"].concat(CHAMPS_SERVEUR)) {
     rec.set(k, avant.get(k));
   }
   verifierChampsProduit(rec);
@@ -281,6 +295,8 @@ function commandePourGerant(rec) {
   out.commune = rec.getString("commune");
   out.adresse = rec.getString("adresse");
   out.note = rec.getString("note");
+  out.tentativesAppel = rec.getInt("tentativesAppel");
+  out.dernierAppel = rec.getString("dernierAppel");
   return out;
 }
 
@@ -307,6 +323,7 @@ function changerStatut(app, commandeId, vers, role, grossisteId) {
       tx.save(produit);
       c.set("stockRetire", false);
     }
+    if (vers === "LIVREE") c.set("livreeLe", new DateTime());
     c.set("statut", vers);
     tx.save(c);
     resultat = c;
@@ -324,11 +341,13 @@ function grossistePourGerant(u) {
     email: u.getString("email"),
     statutGrossiste: u.getString("statutGrossiste"),
     motifRefus: u.getString("motifRefus"),
+    verifie: !!u.getString("verifieLe"),
     created: u.getString("created"),
   };
 }
 
 module.exports = {
+  CHAMPS_SERVEUR: CHAMPS_SERVEUR,
   fail: fail,
   texte: texte,
   entier: entier,

@@ -14,6 +14,8 @@ const DEFAUTS = {
   fraisRetourDzd: 400,
   livraisonDomicileDzd: 600,
   livraisonRelaisDzd: 400,
+  // Garantie SWIPIZY : nombre de jours après la livraison pour signaler un problème.
+  delaiReclamationJours: 3,
 };
 
 function entier(v) {
@@ -29,6 +31,8 @@ function reglagesComplets(r) {
   }
   if (out.arrondiDzd < 1) out.arrondiDzd = 1;
   if (out.tauxRefusPct > 90) out.tauxRefusPct = 90;
+  if (out.delaiReclamationJours < 1) out.delaiReclamationJours = DEFAUTS.delaiReclamationJours;
+  if (out.delaiReclamationJours > 30) out.delaiReclamationJours = 30;
   return out;
 }
 
